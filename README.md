@@ -37,3 +37,14 @@ O Poetry instalará todas as dependências necessárias (FastAPI, Uvicorn, Pytes
 
 ```bash
 poetry install
+
+### 🧠 Decisões Técnicas Importantes
+
+1.  **Fake Database (Lista/Dicionário em Memória):**
+    * Utilizamos um dicionário Python (`voluntarios_db`) e uma variável global (`next_id`) para simular o banco de dados. Essa abordagem atende ao requisito de simplicidade e evita a necessidade de configurar um DB persistente, focando na lógica de negócio do FastAPI.
+2.  **Soft Delete:**
+    * Em vez de excluir registros permanentemente, implementamos o **Soft Delete** alterando o campo `status` para `inativo` (usando o `Enum` `StatusVoluntario`). Isso preserva o histórico de dados e é um padrão comum em APIs de produção.
+3.  **Paginação e Metadados:**
+    * A rota de listagem (`GET /voluntarios`) retorna um modelo (`VoluntariosResponse`) que encapsula a lista paginada (`dados`) e a **Contagem Total de Itens** (`total_itens`). Isso permite que o frontend construa a interface de navegação sabendo o universo total de dados filtrados, independentemente do `limit`.
+4.  **Isolamento de Testes:**
+    * O Pytest usa uma *fixture* (`clean_db`) com escopo `autouse=True` para garantir que o banco de dados em memória (`voluntarios_db`) seja esvaziado e o contador de ID (`main.next_id`) seja resetado antes de cada teste. Isso garante que os testes sejam **isolados** e **confiáveis**.
