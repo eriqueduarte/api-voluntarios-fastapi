@@ -1,98 +1,89 @@
-# main.py
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 from typing import Optional, List, Dict
 from datetime import datetime
 from enum import Enum
 
-# --- ENUMS (Para opções fixas) ---
+# --- ENUMS ---
 class Disponibilidade(str, Enum):
-    """Opções fixas de disponibilidade para voluntário."""
-    manhã = "Manhã"
+    manha = "Manhã"
     tarde = "Tarde"
     noite = "Noite"
     integral = "Integral"
     fins_de_semana = "Fins de Semana"
 
 class StatusVoluntario(str, Enum):
-    """Status para controle de estado e soft delete."""
     ativo = "Ativo"
     em_analise = "Em Análise"
-    inativo = "Inativo" # Usado para Soft Delete
+    inativo = "Inativo"
 
-# --- INSTANCIAÇÃO DA API ---
+# --- INSTANCIAÇÃO ---
 app = FastAPI(
     title="Sistema de Gerenciamento de Voluntários",
-    description="API CRUD para cadastro e gestão de voluntários."
+    description="API CRUD para cadastro e gestão de voluntários.",
+    version="1.1.0"
 )
 
-# --- FAKE DATABASE (Mock DB) ---
+# --- HANDLER DE ERRO CUSTOMIZADO (Diferencial 7) ---
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={
+            "mensagem": "Erro de validação nos dados enviados",
+            "detalhes": exc.errors()
+        },
+    )
+
+# --- DATABASE MOCK ---
 voluntarios_db: Dict[int, 'Voluntario'] = {}
 next_id: int = 1 
 
-# --- SCHEMAS/MODELS Pydantic ---
-
-# 1. Modelo de Criação (Dados de Entrada - POST)
+# --- SCHEMAS COM EXEMPLOS (Diferencial 9) ---
 class VoluntarioCreate(BaseModel):
-    nome: str = Field(min_length=3, description="Nome completo do voluntário.")
-    email: EmailStr # Validação de formato de email
-    telefone: str = Field(min_length=8, description="Telefone de contato.")
-    cargo_pretendido: str = Field(min_length=3, description="Cargo ou área de interesse.")
+    nome: str = Field(min_length=3, examples=["João Silva"])
+    email: EmailStr = Field(examples=["joao@email.com"])
+    telefone: str = Field(min_length=8, examples=["11999998888"])
+    cargo_pretendido: str = Field(min_length=3, examples=["Desenvolvedor Python"])
     disponibilidade: Disponibilidade
-    
-# 2. Modelo de Atualização (Dados de Atualização - PUT)
+
 class VoluntarioUpdate(BaseModel):
     nome: Optional[str] = Field(None, min_length=3)
+    email: Optional[EmailStr] = None 
     telefone: Optional[str] = Field(None, min_length=8)
     cargo_pretendido: Optional[str] = Field(None, min_length=3)
     disponibilidade: Optional[Disponibilidade] = None
     status: Optional[StatusVoluntario] = None
-    
-# 3. Modelo de Saída (Objeto Completo)
+
 class Voluntario(VoluntarioCreate):
     id: int
     data_inscricao: datetime
     status: StatusVoluntario = StatusVoluntario.em_analise
-    
-    # Configuração Pydantic V2 (Resolve o Warning)
     model_config = ConfigDict(from_attributes=True) 
 
-# 4. Modelo de Resposta para Paginação (Inclui Metadados)
 class VoluntariosResponse(BaseModel):
-    total_itens: int = Field(description="Contagem total de voluntários ativos/em análise (ignorando paginação).")
-    dados: List[Voluntario] = Field(description="A lista de voluntários paginada.")
+    total_itens: int
+    dados: List[Voluntario]
 
+# --- ENDPOINTS ---
 
-# --- ENDPOINTS CRUD ---
-
-# POST /voluntarios - Cadastrar novo voluntário
 @app.post("/voluntarios", response_model=Voluntario, status_code=status.HTTP_201_CREATED)
 def cadastrar_voluntario(voluntario_data: VoluntarioCreate):
-    """Cadastra um novo voluntário e valida a unicidade do email."""
     global next_id
-    
-    # Validação de email único
-    for vol in voluntarios_db.values():
-        if vol.email == voluntario_data.email:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Email já cadastrado."
-            )
+    if any(v.email == voluntario_data.email for v in voluntarios_db.values()):
+        raise HTTPException(status_code=409, detail="Email já cadastrado.")
 
-    # Criação do objeto Voluntario
     voluntario = Voluntario(
         id=next_id,
         data_inscricao=datetime.now(),
-        status=StatusVoluntario.em_analise,
         **voluntario_data.model_dump()
     )
-    
     voluntarios_db[next_id] = voluntario
     next_id += 1
-    
     return voluntario
 
-# GET /voluntarios - Listar voluntários (com filtros, busca, paginação e contagem total)
 @app.get("/voluntarios", response_model=VoluntariosResponse)
 def listar_voluntarios(
     status_filtro: Optional[StatusVoluntario] = None,
@@ -102,94 +93,56 @@ def listar_voluntarios(
     skip: int = 0,
     limit: int = 10
 ):
-    """Lista voluntários com filtragem, busca, paginação e contagem total."""
-    
     lista_filtrada = []
-    
-    if search_term:
-        search_term = search_term.lower()
-    
+    search = search_term.lower() if search_term else None
+
     for vol in voluntarios_db.values():
-        # Exclui inativos da listagem padrão
         if vol.status == StatusVoluntario.inativo and status_filtro != StatusVoluntario.inativo:
             continue
             
-        # Lógica de Busca por Termo
         match_term = True
-        if search_term:
-            data_to_search = f"{vol.nome} {vol.email} {vol.cargo_pretendido}".lower()
-            if search_term not in data_to_search:
-                match_term = False
+        if search:
+            data = f"{vol.nome} {vol.email} {vol.cargo_pretendido}".lower()
+            match_term = search in data
         
-        # Aplica Filtros Estáticos
         match_status = status_filtro is None or vol.status == status_filtro
         match_cargo = cargo_filtro is None or cargo_filtro.lower() in vol.cargo_pretendido.lower()
-        match_disponibilidade = disponibilidade_filtro is None or vol.disponibilidade == disponibilidade_filtro
+        match_dispo = disponibilidade_filtro is None or vol.disponibilidade == disponibilidade_filtro
         
-        if match_status and match_cargo and match_disponibilidade and match_term:
+        if all([match_status, match_cargo, match_dispo, match_term]):
             lista_filtrada.append(vol)
             
-    # Contagem total de itens (após filtros, antes da paginação)
-    total_itens = len(lista_filtrada)
-    
-    # Aplica a Paginação
-    dados_paginados = lista_filtrada[skip : skip + limit]
-    
-    # Retorna o objeto de resposta completo
-    return VoluntariosResponse(total_itens=total_itens, dados=dados_paginados)
+    return VoluntariosResponse(
+        total_itens=len(lista_filtrada),
+        dados=lista_filtrada[skip : skip + limit]
+    )
 
-
-# GET /voluntarios/{id} - Buscar voluntário específico
 @app.get("/voluntarios/{id}", response_model=Voluntario)
 def buscar_voluntario(id: int):
-    """Busca um voluntário específico pelo ID (exclui inativos)."""
-    
-    voluntario = voluntarios_db.get(id)
-    
-    if not voluntario or voluntario.status == StatusVoluntario.inativo:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Voluntário com ID {id} não encontrado."
-        )
-        
-    return voluntario
+    vol = voluntarios_db.get(id)
+    if not vol or vol.status == StatusVoluntario.inativo:
+        raise HTTPException(status_code=404, detail="Voluntário não encontrado.")
+    return vol
 
-
-# PUT /voluntarios/{id} - Atualizar voluntário
 @app.put("/voluntarios/{id}", response_model=Voluntario)
 def atualizar_voluntario(id: int, update_data: VoluntarioUpdate):
-    """Atualiza os dados de um voluntário existente."""
-    
     if id not in voluntarios_db or voluntarios_db[id].status == StatusVoluntario.inativo:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Voluntário com ID {id} não encontrado."
-        )
-        
-    voluntario_existente = voluntarios_db[id]
+        raise HTTPException(status_code=404, detail="Voluntário não encontrado.")
     
-    # Converte Pydantic para Dict, excluindo campos não definidos
     update_dict = update_data.model_dump(exclude_unset=True)
     
-    # Atualiza o objeto em memória com os novos dados
+    if "email" in update_dict:
+        if any(v.email == update_dict["email"] and v_id != id for v_id, v in voluntarios_db.items()):
+            raise HTTPException(status_code=409, detail="Email já está em uso.")
+
     for key, value in update_dict.items():
-        setattr(voluntario_existente, key, value)
+        setattr(voluntarios_db[id], key, value)
+    return voluntarios_db[id]
 
-    return voluntario_existente
-
-
-# DELETE /voluntarios/{id} - Excluir voluntário (soft delete)
 @app.delete("/voluntarios/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def excluir_voluntario(id: int):
-    """Implementa o Soft Delete, marcando o voluntário como Inativo."""
-    
     if id not in voluntarios_db or voluntarios_db[id].status == StatusVoluntario.inativo:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Voluntário com ID {id} não encontrado para exclusão."
-        )
-        
-    # Soft Delete: apenas muda o status
-    voluntarios_db[id].status = StatusVoluntario.inativo
+        raise HTTPException(status_code=404, detail="Voluntário não encontrado.")
     
+    voluntarios_db[id].status = StatusVoluntario.inativo
     return

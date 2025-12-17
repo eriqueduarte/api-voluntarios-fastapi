@@ -48,3 +48,21 @@ poetry install
     * A rota de listagem (`GET /voluntarios`) retorna um modelo (`VoluntariosResponse`) que encapsula a lista paginada (`dados`) e a **Contagem Total de Itens** (`total_itens`). Isso permite que o frontend construa a interface de navegação sabendo o universo total de dados filtrados, independentemente do `limit`.
 4.  **Isolamento de Testes:**
     * O Pytest usa uma *fixture* (`clean_db`) com escopo `autouse=True` para garantir que o banco de dados em memória (`voluntarios_db`) seja esvaziado e o contador de ID (`main.next_id`) seja resetado antes de cada teste. Isso garante que os testes sejam **isolados** e **confiáveis**.
+
+    # Sistema de Gerenciamento de Voluntários (FastAPI)
+
+Este projeto é uma API para cadastro e gestão de voluntários, desenvolvida para demonstrar habilidades em Python, FastAPI e gerenciamento de dependências com Poetry.
+
+## 🛠️ Tecnologias e Decisões Técnicas
+- **FastAPI**: Framework moderno para alta performance.
+- **Pydantic V2**: Validação rigorosa de dados e esquemas.
+- **Poetry**: Gerenciador de dependências e ambientes virtuais (Substituindo o padrão PEP 621 pelo formato nativo `[tool.poetry]`).
+- **Soft Delete**: Implementado via status `Inativo` para preservar integridade de dados.
+- **Singleton Mock DB**: Banco de dados em memória para agilidade nos testes.
+
+## 🚀 Como Instalar e Rodar
+
+### 1. Pré-requisitos
+Certifique-se de ter o Python 3.10+ e o Poetry instalados:
+```bash
+pip install poetry
